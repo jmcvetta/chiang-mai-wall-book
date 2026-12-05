@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 
-PYTEST_COV_VERSION := 6.2.1
+PYTEST_COV_VERSION := 6.3.0
 COVERAGE_DIR ?= .coverage-reports
 
 .PHONY: __git_sync_run test-git-sync test-coverage
