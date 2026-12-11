@@ -290,3 +290,14 @@ def test_locked_tracked_and_untracked_worktrees_survive(tmp_path: Path) -> None:
     assert sync(box).returncode == 0
     assert (linked / "untracked.txt").read_text(encoding="utf-8") == "keep\n"
     assert branch_exists(master, BRANCH)
+
+
+def test_malformed_lookup_skips_all_cleanup(tmp_path: Path) -> None:
+    box = sandbox(tmp_path)
+    record_merge(box, BRANCH)
+    records = json.loads(box["records"].read_text(encoding="utf-8"))
+    records.append({"mergeCommit": "invalid"})
+    box["records"].write_text(json.dumps(records), encoding="utf-8")
+    result = sync(box)
+    assert result.returncode == 0 and "cleanup skipped" in result.stderr
+    assert box["linked"].exists() and branch_exists(box["master"], BRANCH)

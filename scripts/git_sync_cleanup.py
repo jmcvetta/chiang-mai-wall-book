@@ -35,7 +35,10 @@ def main():
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
         )
         prs = json.loads(response.stdout)
-        if not isinstance(prs, list):
+        if (not isinstance(prs, list) or any(
+                not isinstance(pr, dict)
+                or (pr.get("mergeCommit") is not None and not isinstance(pr["mergeCommit"], dict))
+                for pr in prs)):
             raise ValueError("invalid GitHub response")
         master = git("rev-parse", "refs/heads/master").stdout.strip()
         records = worktrees()
