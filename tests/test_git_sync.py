@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -32,13 +33,16 @@ def sandbox(tmp_path: Path) -> dict[str, Path]:
     (master / ".config").mkdir()
     shutil.copy2(REPO / ".config/wt.toml", master / ".config/wt.toml")
     shutil.copy2(REPO / "Makefile", master / "Makefile")
+    (master / "scripts").mkdir()
+    shutil.copy2(REPO / "scripts/git_sync_cleanup.py", master / "scripts/git_sync_cleanup.py")
     (master / ".gitignore").write_text("local-only.cache\n", encoding="utf-8")
     (master / "tracked.txt").write_text("master\n", encoding="utf-8")
     run(master, "git", "config", "user.name", "Sync Test")
     run(master, "git", "config", "user.email", "sync@example.invalid")
-    run(master, "git", "add", ".config/wt.toml", ".gitignore", "Makefile", "tracked.txt")
+    run(master, "git", "add", ".config/wt.toml", ".gitignore", "Makefile", "scripts/git_sync_cleanup.py", "tracked.txt")
     run(master, "git", "commit", "-m", "seed")
-    run(master, "git", "remote", "add", "origin", str(remote))
+    run(master, "git", "config", f"url.{remote}.insteadOf", "https://github.com/test/sync.git")
+    run(master, "git", "remote", "add", "origin", "https://github.com/test/sync.git")
     run(master, "git", "push", "-u", "origin", "master")
     run(master, "git", "worktree", "add", "-b", BRANCH, str(linked), "master")
     (linked / "integrated.txt").write_text("merged change\n", encoding="utf-8")
@@ -57,6 +61,13 @@ def sandbox(tmp_path: Path) -> dict[str, Path]:
     )
     system_config = root / "system.toml"
     system_config.touch()
+    shim_dir = root / "gh-shim"
+    shim_dir.mkdir()
+    shim = shim_dir / "gh"
+    shim.write_text("#!/bin/sh\n[ \"$1 $2 $3 $4\" = 'pr list --repo test/sync' ] || exit 2\n[ \"${GH_FAIL:-0}\" = 0 ] || exit 1\ncat \"$GH_RECORDS\"\n".replace("\\\"", "\""), encoding="utf-8")
+    shim.chmod(0o755)
+    records = root / "prs.json"
+    records.write_text("[]", encoding="utf-8")
     return {
         "master": master,
         "linked": linked,
@@ -64,6 +75,8 @@ def sandbox(tmp_path: Path) -> dict[str, Path]:
         "root": root,
         "home": home,
         "system_config": system_config,
+        "shim_dir": shim_dir,
+        "records": records,
     }
 
 
@@ -82,6 +95,8 @@ def sync(
     env.update(
         {
             "HOME": str(home),
+            "PATH": f"{box['shim_dir']}:{os.environ['PATH']}",
+            "GH_RECORDS": str(box["records"]),
             "WORKTRUNK_CONFIG_PATH": str(home / ".config/worktrunk/config.toml"),
             "WORKTRUNK_SYSTEM_CONFIG_PATH": str(box["system_config"]),
             "WORKTRUNK_PROJECT_CONFIG_PATH": str(master / ".config/wt.toml"),
@@ -92,6 +107,15 @@ def sync(
     caller = cwd or master
     command = 'set -e; source <(command wt config shell init bash); wt -y sync; pwd'
     return run(caller, "bash", "--noprofile", "--norc", "-c", command, check=False, env=env)
+
+
+def record_merge(box: dict[str, Path], branch: str, *, base: str = "master", fork: bool = False) -> None:
+    master = box["master"]
+    records = json.loads(box["records"].read_text(encoding="utf-8"))
+    records.append({"headRefName": branch, "headRefOid": run(master, "git", "rev-parse", branch).stdout.strip(),
+                    "baseRefName": base, "isCrossRepository": fork,
+                    "mergeCommit": {"oid": run(master, "git", "rev-parse", "master").stdout.strip()}})
+    box["records"].write_text(json.dumps(records), encoding="utf-8")
 
 
 def branch_exists(repo: Path, branch: str) -> bool:
@@ -126,6 +150,7 @@ def test_sync_pulls_prunes_and_preserves_linked_worktree(tmp_path: Path) -> None
     assert (master / "remote-only.txt").read_text(encoding="utf-8") == "pulled\n"
     assert linked.exists() and worktree_registered(master, linked)
     assert branch_exists(master, BRANCH)
+    assert caller.exists() and branch_exists(master, "caller")
     assert run(master, "git", "show-ref", "--verify", "refs/remotes/origin/stale", check=False).returncode != 0
 
 
@@ -142,6 +167,7 @@ def test_clean_integrated_ignored_file_survives_sync(tmp_path: Path) -> None:
     """A clean worktree's ignored local-only file remains untouched by sync."""
     box = sandbox(tmp_path)
     linked, master = box["linked"], box["master"]
+    record_merge(box, BRANCH)
     sentinel = linked / "local-only.cache"
     sentinel.write_text("keep exactly\n", encoding="utf-8")
     assert run(linked, "git", "check-ignore", "--quiet", str(sentinel), check=False).returncode == 0
@@ -199,3 +225,68 @@ def test_fetch_failure_preserves_registered_worktree_and_branch(tmp_path: Path) 
     assert result.returncode != 0
     assert linked.exists() and branch_exists(master, BRANCH)
     assert worktree_registered(master, linked)
+
+
+def test_verified_normal_merge_and_branch_only_cleanup(tmp_path: Path) -> None:
+    box = sandbox(tmp_path)
+    master, linked = box["master"], box["linked"]
+    run(master, "git", "branch", "direct", BRANCH)
+    record_merge(box, BRANCH)
+    record_merge(box, "direct")
+    result = sync(box)
+    assert result.returncode == 0, result.stderr
+    assert not linked.exists() and not worktree_registered(master, linked)
+    assert not branch_exists(master, BRANCH) and not branch_exists(master, "direct")
+
+
+def test_verified_squash_merge_cleanup(tmp_path: Path) -> None:
+    box = sandbox(tmp_path)
+    master = box["master"]
+    run(master, "git", "worktree", "add", "-b", "squashed", str(tmp_path / "squashed"), "master")
+    linked = tmp_path / "squashed"
+    (linked / "squash.txt").write_text("change\n", encoding="utf-8")
+    run(linked, "git", "add", "squash.txt")
+    run(linked, "git", "commit", "-m", "branch change")
+    run(master, "git", "merge", "--squash", "squashed")
+    run(master, "git", "commit", "-m", "squash merge")
+    run(master, "git", "push", "origin", "master")
+    record_merge(box, "squashed")
+    result = sync(box)
+    assert result.returncode == 0, result.stderr
+    assert not linked.exists() and not branch_exists(master, "squashed")
+
+
+def test_wrong_base_fork_changed_tip_and_failed_lookup_preserve(tmp_path: Path) -> None:
+    box = sandbox(tmp_path)
+    master, linked = box["master"], box["linked"]
+    record_merge(box, BRANCH, base="other")
+    record_merge(box, BRANCH, fork=True)
+    assert sync(box).returncode == 0
+    assert linked.exists() and branch_exists(master, BRANCH)
+    record_merge(box, BRANCH)
+    (linked / "new.txt").write_text("new\n", encoding="utf-8")
+    run(linked, "git", "add", "new.txt")
+    run(linked, "git", "commit", "-m", "new commit")
+    assert sync(box).returncode == 0
+    assert linked.exists() and branch_exists(master, BRANCH)
+    result = sync(box, env_updates={"GH_FAIL": "1"})
+    assert result.returncode == 0 and "cleanup skipped" in result.stderr
+    assert linked.exists() and branch_exists(master, BRANCH)
+
+
+def test_locked_tracked_and_untracked_worktrees_survive(tmp_path: Path) -> None:
+    box = sandbox(tmp_path)
+    master, linked = box["master"], box["linked"]
+    record_merge(box, BRANCH)
+    run(master, "git", "worktree", "lock", str(linked))
+    assert sync(box).returncode == 0
+    assert linked.exists() and branch_exists(master, BRANCH)
+    run(master, "git", "worktree", "unlock", str(linked))
+    (linked / "tracked.txt").write_text("changed\n", encoding="utf-8")
+    assert sync(box).returncode == 0
+    assert (linked / "tracked.txt").read_text(encoding="utf-8") == "changed\n"
+    run(linked, "git", "restore", "tracked.txt")
+    (linked / "untracked.txt").write_text("keep\n", encoding="utf-8")
+    assert sync(box).returncode == 0
+    assert (linked / "untracked.txt").read_text(encoding="utf-8") == "keep\n"
+    assert branch_exists(master, BRANCH)

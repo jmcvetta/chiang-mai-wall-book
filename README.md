@@ -4,7 +4,7 @@ This repository develops the Chiang Mai wall book.
 
 ## Requirements
 
-Using `wt sync` requires Git, Make, and Worktrunk 0.80.0 or newer. Install
+Using `wt sync` requires Git, Make, Python 3, and Worktrunk 0.80.0 or newer. Install
 Worktrunk's shell integration once:
 
 ```sh
@@ -17,8 +17,13 @@ Python 3 and `uv` are required to run the tests.
 
 Run `wt sync` from any worktree. It switches the calling shell to the
 repository's `master` worktree, pulls `master`, and prunes remote-tracking refs.
-It does not delete local branches or linked worktrees. For separate, intentional
-cleanup, review candidates with `wt step prune --dry-run`.
+It removes clean, unlocked linked worktrees and local branches only when a
+merged GitHub pull request from the same repository to `master` proves that
+their current tip was merged. It keeps local files, including ignored files,
+and branches without matching proof. GitHub CLI authentication is optional
+for cleanup; if lookup is unavailable, cleanup is skipped while the pull and
+ref pruning still run. Separate, intentional cleanup remains available with
+`wt step prune --dry-run`.
 
 ## Tests and coverage
 
