@@ -21,3 +21,4 @@ test-coverage:
 __git_sync_run:
 	git pull
 	git fetch --prune
+	python3 scripts/git_sync_cleanup.py
