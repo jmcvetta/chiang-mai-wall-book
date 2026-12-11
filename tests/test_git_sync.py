@@ -301,3 +301,28 @@ def test_malformed_lookup_skips_all_cleanup(tmp_path: Path) -> None:
     result = sync(box)
     assert result.returncode == 0 and "cleanup skipped" in result.stderr
     assert box["linked"].exists() and branch_exists(box["master"], BRANCH)
+
+
+def test_branch_tip_change_during_deletion_preserves_branch(tmp_path: Path) -> None:
+    box = sandbox(tmp_path)
+    master = box["master"]
+    run(master, "git", "branch", "direct", "master")
+    record_merge(box, "direct")
+    old_tip = run(master, "git", "rev-parse", "direct").stdout.strip()
+    new_tip = run(master, "git", "commit-tree", f"{old_tip}^{{tree}}", "-p", old_tip, "-m", "new branch work").stdout.strip()
+    real_git = shutil.which("git")
+    assert real_git is not None
+    shim_dir = tmp_path / "race-shim"
+    shim_dir.mkdir()
+    shim = shim_dir / "git"
+    shim.write_text(
+        "#!/bin/sh\n"
+        "if [ \"$1 $2 $3\" = 'update-ref -d refs/heads/direct' ]; then\n"
+        "  \"$REAL_GIT\" update-ref refs/heads/direct \"$NEW_TIP\" \"$OLD_TIP\" || exit 1\n"
+        "fi\n"
+        "exec \"$REAL_GIT\" \"$@\"\n", encoding="utf-8")
+    shim.chmod(0o755)
+    result = sync(box, env_updates={"PATH": f"{shim_dir}:{box['shim_dir']}:{os.environ['PATH']}",
+                                    "REAL_GIT": real_git, "NEW_TIP": new_tip, "OLD_TIP": old_tip})
+    assert result.returncode == 0, result.stderr
+    assert run(master, "git", "rev-parse", "direct").stdout.strip() == new_tip
