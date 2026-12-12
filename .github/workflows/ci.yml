@@ -62,7 +62,7 @@ jobs:
       - name: Run Python coverage on pull request base
         if: github.event_name == 'pull_request'
         working-directory: coverage-base
-        run: make -f "$GITHUB_WORKSPACE/coverage-head/Makefile" test-coverage COVERAGE_DIR="$RUNNER_TEMP/python-coverage/base"
+        run: make test-coverage COVERAGE_DIR="$RUNNER_TEMP/python-coverage/base"
       - name: Add coverage comparison to the job summary
         env:
           HEAD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
