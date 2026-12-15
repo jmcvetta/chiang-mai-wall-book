@@ -28,15 +28,19 @@ local branch names, in bounded batches. If lookup is unavailable, cleanup is
 skipped while the pull and ref pruning still run; missing merge or reflog
 evidence also leaves work for manual cleanup.
 
-For each verified candidate, Worktrunk alone removes the linked worktree or
-branch through `wt remove --foreground --`, so configured removal settings,
-approvals, and remove hooks apply. Sync never deletes a branch ref itself; a
-Worktrunk refusal or retention keeps the branch. The primary, detached, locked,
-and prunable worktrees remain, as do worktrees with an active Git operation or
-tracked, non-ignored untracked, or submodule changes. Ignored local-only files,
-such as caches or virtual environments, do not block removal and may be deleted
-with a verified worktree. Separate, intentional cleanup remains available with
-`wt step prune --dry-run`.
+For a verified candidate with a linked worktree, Worktrunk alone decides whether
+to remove the worktree and branch through `wt remove --foreground --`; configured
+removal settings, approvals, and remove hooks apply. A candidate with no linked
+worktree is also offered to Worktrunk first. Only one valid `branch_only` result
+that names the candidate and reports `retained_unmerged` allows a fresh safety
+check and conditional deletion of the original local ref. Configured retention,
+uncertain or malformed results, changed tips, active Git operations, and
+ambiguous names keep the branch. Sync never deletes a remote ref. The primary,
+detached, locked, and prunable worktrees remain, as do worktrees with an active
+Git operation or tracked, non-ignored untracked, or submodule changes. Ignored
+local-only files, such as caches or virtual environments, do not block removal
+and may be deleted with a verified worktree. Separate, intentional cleanup
+remains available with `wt step prune --dry-run`.
 
 ## Tests and coverage
 
