@@ -4,7 +4,7 @@ This repository develops the Chiang Mai wall book.
 
 ## Requirements
 
-Using `wt sync` requires Git, Make, Python 3, and Worktrunk 0.80.0 or newer. Install
+Using `wt sync` requires Git, Make, Python 3, and Worktrunk 0.83.0 or newer. Install
 Worktrunk's shell integration once:
 
 ```sh
@@ -17,12 +17,25 @@ Python 3 and `uv` are required to run the tests.
 
 Run `wt sync` from any worktree. It switches the calling shell to the
 repository's `master` worktree, pulls `master`, and prunes remote-tracking refs.
-It removes clean, unlocked linked worktrees and local branches only when a
-merged GitHub pull request from the same repository to `master` proves that
-their current tip was merged. It keeps local files, including ignored files,
-and branches without matching proof. GitHub CLI authentication is optional
-for cleanup; if lookup is unavailable, cleanup is skipped while the pull and
-ref pruning still run. Separate, intentional cleanup remains available with
+Cleanup selects a local branch only when a same-repository GitHub pull request
+to `master` proves its current tip equals or is an ancestor of the pull
+request's final head, the merge commit is reachable from both updated local and
+upstream `master`, and the branch's latest reflog entry matches its current tip
+and predates the merge. Local Git ancestry settles the common case; a shallow
+checkout, absent head, or inconclusive local check falls back to GitHub's
+compare API with bounded requests. Pull requests are queried only for eligible
+local branch names, in bounded batches. If lookup is unavailable, cleanup is
+skipped while the pull and ref pruning still run; missing merge or reflog
+evidence also leaves work for manual cleanup.
+
+For each verified candidate, Worktrunk alone removes the linked worktree or
+branch through `wt remove --foreground --`, so configured removal settings,
+approvals, and remove hooks apply. Sync never deletes a branch ref itself; a
+Worktrunk refusal or retention keeps the branch. The primary, detached, locked,
+and prunable worktrees remain, as do worktrees with an active Git operation or
+tracked, non-ignored untracked, or submodule changes. Ignored local-only files,
+such as caches or virtual environments, do not block removal and may be deleted
+with a verified worktree. Separate, intentional cleanup remains available with
 `wt step prune --dry-run`.
 
 ## Tests and coverage

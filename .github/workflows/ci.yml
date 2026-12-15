@@ -50,9 +50,16 @@ jobs:
         if: github.event_name == 'pull_request'
         working-directory: coverage-head
         run: make -f "$GITHUB_WORKSPACE/coverage-head/Makefile" test-coverage COVERAGE_DIR="$RUNNER_TEMP/python-coverage/head"
+      - name: Run Git sync tests on pull request head
+        if: github.event_name == 'pull_request'
+        working-directory: coverage-head
+        run: make test-git-sync
       - name: Run Python coverage on push head
         if: github.event_name == 'push'
         run: make test-coverage COVERAGE_DIR="$RUNNER_TEMP/python-coverage/head"
+      - name: Run Git sync tests on push head
+        if: github.event_name == 'push'
+        run: make test-git-sync
       - name: Checkout pull request base for coverage
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,7 +69,7 @@ jobs:
       - name: Run Python coverage on pull request base
         if: github.event_name == 'pull_request'
         working-directory: coverage-base
-        run: make test-coverage COVERAGE_DIR="$RUNNER_TEMP/python-coverage/base"
+        run: make -f "$GITHUB_WORKSPACE/coverage-head/Makefile" test-coverage COVERAGE_DIR="$RUNNER_TEMP/python-coverage/base"
       - name: Add coverage comparison to the job summary
         env:
           HEAD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
